@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ICU Bed Finder VR · Team Infinite Loop</title>
+  <meta name="description" content="Find a nearby hospital with a free ICU bed and alert it before you arrive. A WebXR app for Meta Quest, desktop and mobile.">
+
+  <!-- Fonts: Noto Sans (English) + Noto Sans Devanagari (Hindi) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;700&family=Noto+Sans+Devanagari:wght@400;700&display=swap">
+
+  <!-- A-Frame (WebXR framework) -->
+  <script src="https://cdn.jsdelivr.net/npm/aframe@1.7.1/dist/aframe-master.min.js"></script>
+
+  <style>
+    html, body { margin: 0; height: 100%; background: #0b1626; }
+  </style>
+</head>
+<body>
+<noscript>Please turn on JavaScript to use ICU Bed Finder VR.</noscript>
+
+<a-scene
+  renderer="colorManagement: true; antialias: true"
+  background="color: #0b1626"
+  loading-screen="dotsColor: #e63946; backgroundColor: #0b1626"
+  cursor="rayOrigin: mouse; fuse: false"
+  raycaster="objects: .clickable; far: 30">
+
+  <!-- Camera: look around with the mouse (desktop) or your head (VR) -->
+  <a-entity id="camera" camera position="0 1.6 0"
+            look-controls="magicWindowTrackingEnabled: false"></a-entity>
+
+  <!-- Meta Quest controllers: aim the laser and pull the trigger to select -->
+  <a-entity laser-controls="hand: right" raycaster="objects: .clickable; far: 30; lineColor: #7fd1ff; lineOpacity: 0.9"></a-entity>
+  <a-entity laser-controls="hand: left"  raycaster="objects: .clickable; far: 30; lineColor: #7fd1ff; lineOpacity: 0.9"></a-entity>
+
+  <!-- Simple surroundings -->
+  <a-entity id="floor" rotation="-90 0 0"></a-entity>
+
+  <!-- All menus are drawn inside this entity -->
+  <a-entity id="ui" position="0 1.6 -2.4"></a-entity>
+</a-scene>
+
+<script>
+/* =========================================================
+   ICU Bed Finder VR — Team Infinite Loop
+   Flow: choose area -> choose hospital -> confirm -> hospital alerted
+   ========================================================= */
+
+/* ---------- 1. Text in every language ---------- */
+const TEXT = {
+  en: {
+    title: 'ICU Bed Finder',
+    tagline: "We don't just tell you where the hospital is. We tell you where help is waiting.",
+    step1: 'Step 1 of 3 · Choose your area',
+    step2: area => `Step 2 of 3 · Hospitals near ${area}`,
+    step3: 'Step 3 of 3 · Confirm and alert the hospital',
+    step4: 'Alert sent',
+    hint1: 'Click an area — or aim your controller and pull the trigger',
+    hint2: 'Pick a hospital with a free ICU bed (shown in green)',
+    hint3: 'The hospital will be told that a patient is on the way',
+    hint4: 'In a real emergency, always call 112 as well',
+    areaSummary: (k, n) => k === 0 ? 'No free ICU beds right now'
+                          : k === 1 ? `1 of ${n} hospitals has a free ICU bed`
+                          : `${k} of ${n} hospitals have free ICU beds`,
+    updated: 'Bed status updated just now',
+    free: n => n === 1 ? '1 ICU bed free' : `${n} ICU beds free`,
+    full: 'No ICU bed free',
+    dist: (km, min) => `${km} km · about ${min} min away`,
+    back: 'Back',
+    sendTo: 'Send an emergency alert to:',
+    confirm: 'Confirm & alert hospital',
+    done: 'Hospital notified!',
+    ready: h => `The ICU team at ${h} is getting ready for your arrival.`,
+    eta: m => `Estimated arrival: about ${m} min`,
+    again: 'Start over',
+    helpline: 'Emergency helpline: 112',
+    footer: 'Demo data for presentation · Team Infinite Loop'
+  },
+  hi: {
+    title: 'आईसीयू बेड खोजें',
+    tagline: 'हम सिर्फ़ अस्पताल का पता नहीं बताते, हम बताते हैं कि मदद कहाँ इंतज़ार कर रही है।',
+    step1: 'चरण 1/3 · अपना क्षेत्र चुनें',
+    step2: area => `चरण 2/3 · ${area} के पास के अस्पताल`,
+    step3: 'चरण 3/3 · पुष्टि करें और अस्पताल को सूचना भेजें',
+    step4: 'सूचना भेज दी गई',
+    hint1: 'किसी क्षेत्र पर क्लिक करें — या कंट्रोलर से निशाना लगाकर ट्रिगर दबाएँ',
+    hint2: 'खाली आईसीयू बेड वाला अस्पताल चुनें (हरे रंग में दिखाया गया)',
+    hint3: 'अस्पताल को बताया जाएगा कि मरीज़ रास्ते में है',
+    hint4: 'असली आपात स्थिति में 112 पर कॉल भी ज़रूर करें',
+    areaSummary: (k, n) => k === 0 ? 'अभी कोई आईसीयू बेड खाली नहीं'
+                          : k === 1 ? `${n} में से 1 अस्पताल में आईसीयू बेड खाली`
+                          : `${n} में से ${k} अस्पतालों में आईसीयू बेड खाली`,
+    updated: 'बेड की जानकारी अभी अपडेट हुई',
+    free: n => `${n} आईसीयू बेड खाली`,
+    full: 'कोई बेड खाली नहीं',
+    dist: (km, min) => `${km} किमी · लगभग ${min} मिनट दूर`,
+    back: 'वापस',
+    sendTo: 'इस अस्पताल को आपातकालीन सूचना भेजें:',
+    confirm: 'पुष्टि करें और सूचना भेजें',
+    done: 'अस्पताल को सूचना भेज दी गई!',
+    ready: h => `${h} की आईसीयू टीम आपके आने की तैयारी कर रही है।`,
+    eta: m => `अनुमानित पहुँचने का समय: लगभग ${m} मिनट`,
+    again: 'फिर से शुरू करें',
+    helpline: 'आपातकालीन हेल्पलाइन: 112',
+    footer: 'प्रस्तुति के लिए डेमो डेटा · टीम इनफ़िनिट लूप'
+  }
+};
+
+/* ---------- 2. Demo data (fictional hospitals, sample bed counts) ---------- */
+const AREAS = [
+  { en: 'Dwarka', hi: 'द्वारका', hospitals: [
+    { en: 'Sunrise Hospital',        hi: 'सनराइज़ हॉस्पिटल',        km: 1.8, beds: 4 },
+    { en: 'Green Cross Hospital',    hi: 'ग्रीन क्रॉस हॉस्पिटल',    km: 2.6, beds: 0 },
+    { en: 'Hope Medical Centre',     hi: 'होप मेडिकल सेंटर',        km: 4.1, beds: 2 } ] },
+  { en: 'Rohini', hi: 'रोहिणी', hospitals: [
+    { en: 'Shanti Care Hospital',    hi: 'शांति केयर हॉस्पिटल',     km: 1.2, beds: 0 },
+    { en: 'Arogya Hospital',         hi: 'आरोग्य हॉस्पिटल',          km: 2.9, beds: 3 },
+    { en: 'Jeevan Rekha Hospital',   hi: 'जीवन रेखा हॉस्पिटल',       km: 3.7, beds: 1 } ] },
+  { en: 'Saket', hi: 'साकेत', hospitals: [
+    { en: 'CarePlus Hospital',       hi: 'केयरप्लस हॉस्पिटल',        km: 0.9, beds: 2 },
+    { en: 'Navjeevan Hospital',      hi: 'नवजीवन हॉस्पिटल',          km: 2.2, beds: 5 },
+    { en: 'Lotus Medical Centre',    hi: 'लोटस मेडिकल सेंटर',        km: 3.5, beds: 0 } ] },
+  { en: 'Karol Bagh', hi: 'करोल बाग', hospitals: [
+    { en: 'Sanjeevani Hospital',     hi: 'संजीवनी हॉस्पिटल',          km: 1.5, beds: 0 },
+    { en: 'Silver Oak Hospital',     hi: 'सिल्वर ओक हॉस्पिटल',       km: 2.4, beds: 0 },
+    { en: 'Healing Hands Hospital',  hi: 'हीलिंग हैंड्स हॉस्पिटल',    km: 3.9, beds: 2 } ] },
+  { en: 'Laxmi Nagar', hi: 'लक्ष्मी नगर', hospitals: [
+    { en: 'Unity Hospital',          hi: 'यूनिटी हॉस्पिटल',           km: 1.1, beds: 1 },
+    { en: 'Ganga Care Hospital',     hi: 'गंगा केयर हॉस्पिटल',        km: 2.7, beds: 3 },
+    { en: 'Medilife Centre',         hi: 'मेडिलाइफ़ सेंटर',            km: 4.4, beds: 0 } ] },
+  { en: 'Janakpuri', hi: 'जनकपुरी', hospitals: [
+    { en: 'Prakash Hospital',        hi: 'प्रकाश हॉस्पिटल',           km: 1.6, beds: 2 },
+    { en: 'Seva Multispeciality',    hi: 'सेवा मल्टीस्पेशियलिटी',     km: 3.0, beds: 0 },
+    { en: 'Kalpana Hospital',        hi: 'कल्पना हॉस्पिटल',            km: 4.8, beds: 4 } ] }
+];
+
+/* ---------- 3. App state ---------- */
+const state = { lang: getSavedLang(), screen: 'home', area: null, hospital: null };
+
+function getSavedLang() {
+  const fromUrl = new URLSearchParams(location.search).get('lang');
+  if (fromUrl === 'hi' || fromUrl === 'en') return fromUrl;
+  try { return localStorage.getItem('icu-lang') === 'hi' ? 'hi' : 'en'; } catch (e) { return 'en'; }
+}
+function setLang(lang) {
+  state.lang = lang;
+  document.documentElement.lang = lang;
+  try { localStorage.setItem('icu-lang', lang); } catch (e) {}
+  render();
+}
+const t = () => TEXT[state.lang];
+const name = obj => obj[state.lang];
+const etaMinutes = km => Math.max(3, Math.round(km * 3.2));
+
+/* ---------- 4. Drawing helpers (text is drawn on canvases so Hindi renders correctly) ---------- */
+const PX = 600;                       // canvas pixels per metre (sharp text in VR)
+const FONT = '"Noto Sans", "Noto Sans Devanagari", "Nirmala UI", "Mangal", sans-serif';
+const C = {
+  panel: 'rgba(14, 29, 49, 0.96)', card: '#1a3354', cardHover: '#25497a',
+  red: '#e63946', redHover: '#ff5866', green: '#22c55e', white: '#ffffff',
+  muted: '#9fb3c8', blue: '#7fd1ff', line: 'rgba(159, 179, 200, 0.25)'
+};
+const m = v => v * PX;                // metres -> pixels
+
+function wrapLines(ctx, str, maxW) {
+  const words = String(str).split(' ');
+  const lines = []; let line = '';
+  for (const w of words) {
+    const test = line ? line + ' ' + w : w;
+    if (line && ctx.measureText(test).width > maxW) { lines.push(line); line = w; }
+    else line = test;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+// Draws text (sizes in metres). Returns height used in pixels.
+function text(ctx, str, x, y, o = {}) {
+  ctx.font = `${o.bold ? 700 : 400} ${Math.round(m(o.size || 0.05))}px ${FONT}`;
+  ctx.fillStyle = o.color || C.white;
+  ctx.textAlign = o.align || 'left';
+  ctx.textBaseline = o.baseline || 'top';
+  const lines = o.maxW ? wrapLines(ctx, str, m(o.maxW)) : [String(str)];
+  const lh = m(o.size || 0.05) * (o.lh || 1.35);
+  const startY = o.baseline === 'middle' ? y - (lines.length - 1) * lh / 2 : y;
+  lines.forEach((l, i) => ctx.fillText(l, x, startY + i * lh));
+  return lines.length * lh;
+}
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  if (ctx.roundRect) { ctx.roundRect(x, y, w, h, r); return; }
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function pill(ctx, str, rightX, cy, bg, fg) {
+  ctx.font = `700 ${Math.round(m(0.04))}px ${FONT}`;
+  const w = ctx.measureText(str).width + m(0.08), h = m(0.085);
+  roundRect(ctx, rightX - w, cy - h / 2, w, h, h / 2); ctx.fillStyle = bg; ctx.fill();
+  text(ctx, str, rightX - w / 2, cy, { size: 0.04, bold: true, color: fg, align: 'center', baseline: 'middle' });
+}
+function crossIcon(ctx, x, y, s) {
+  roundRect(ctx, x, y, s, s, s * 0.22); ctx.fillStyle = C.red; ctx.fill();
+  ctx.fillStyle = C.white; const a = s * 0.2, b = s * 0.62;
+  ctx.fillRect(x + (s - a) / 2, y + (s - b) / 2, a, b);
+  ctx.fillRect(x + (s - b) / 2, y + (s - a) / 2, b, a);
+}
+function checkIcon(ctx, cx, cy, r) {
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fillStyle = C.green; ctx.fill();
+  ctx.beginPath(); ctx.moveTo(cx - r * 0.45, cy + r * 0.02); ctx.lineTo(cx - r * 0.1, cy + r * 0.36);
+  ctx.lineTo(cx + r * 0.5, cy - r * 0.32);
+  ctx.strokeStyle = C.white; ctx.lineWidth = r * 0.18; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke();
+}
+function chevron(ctx, cx, cy, s, dir, color) {
+  ctx.beginPath(); ctx.moveTo(cx - dir * s * 0.3, cy - s * 0.5); ctx.lineTo(cx + dir * s * 0.3, cy);
+  ctx.lineTo(cx - dir * s * 0.3, cy + s * 0.5);
+  ctx.strokeStyle = color; ctx.lineWidth = s * 0.22; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke();
+}
+
+/* ---------- 5. A-Frame component: a flat box drawn from a canvas (buttons, cards, panel) ---------- */
+let lastClick = 0;
+AFRAME.registerComponent('ui-box', {
+  init() {
+    const o = this.o = this.el.uiOpts;
+    this.hover = 0;
+    this.canvas = document.createElement('canvas');
+    this.canvas.width = Math.round(m(o.w)); this.canvas.height = Math.round(m(o.h));
+    this.ctx = this.canvas.getContext('2d');
+    this.tex = new THREE.CanvasTexture(this.canvas);
+    this.tex.colorSpace = THREE.SRGBColorSpace;
+    this.tex.anisotropy = 4;
+    this.mat = new THREE.MeshBasicMaterial({ map: this.tex, transparent: true, opacity: o.opacity ?? 1 });
+    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(o.w, o.h), this.mat);
+    this.el.setObject3D('mesh', this.mesh);
+    this.paint();
+
+    if (o.onClick) {
+      this.el.classList.add('clickable');
+      this.el.addEventListener('mouseenter', () => { this.hover++; this.setHover(); });
+      this.el.addEventListener('mouseleave', () => { this.hover = Math.max(0, this.hover - 1); this.setHover(); });
+      this.el.addEventListener('click', () => {
+        const now = performance.now();
+        if (now - lastClick < 400) return;          // ignore double triggers
+        lastClick = now;
+        o.onClick();
+      });
+    }
+  },
+  setHover() {
+    this.el.object3D.scale.setScalar(this.hover ? 1.03 : 1);
+    this.paint();
+  },
+  paint() {
+    const { ctx, o } = this, W = this.canvas.width, H = this.canvas.height;
+    ctx.clearRect(0, 0, W, H);
+    const r = m(o.radius ?? 0.04), inset = m(0.006);
+    roundRect(ctx, inset, inset, W - inset * 2, H - inset * 2, r);
+    ctx.fillStyle = this.hover && o.hoverBg ? o.hoverBg : o.bg;
+    ctx.fill();
+    if (this.hover && o.onClick) { ctx.lineWidth = m(0.008); ctx.strokeStyle = C.blue; ctx.stroke(); }
+    else if (o.border) { ctx.lineWidth = m(0.004); ctx.strokeStyle = o.border; ctx.stroke(); }
+    if (o.draw) { ctx.save(); o.draw(ctx, W, H); ctx.restore(); }
+    this.tex.needsUpdate = true;
+  },
+  remove() {
+    this.el.removeObject3D('mesh');
+    this.tex.dispose(); this.mat.dispose(); this.mesh.geometry.dispose();
+  }
+});
+
+const ui = document.getElementById('ui');
+function add(o) {
+  const el = document.createElement('a-entity');
+  el.uiOpts = o;
+  el.setAttribute('position', `${o.x || 0} ${o.y || 0} ${o.z ?? 0.012}`);
+  if (o.id) el.dataset.id = o.id;
+  el.setAttribute('ui-box', '');
+  ui.appendChild(el);
+  return el;
+}
+
+/* ---------- 6. Screens ---------- */
+const PANEL_W = 2.6, PANEL_H = 2.0;
+
+function render() {
+  while (ui.firstChild) ui.removeChild(ui.firstChild);
+  const s = state.screen;
+  const steps = { home: t().step1, hospitals: t().step2(state.area && name(state.area)), confirm: t().step3, done: t().step4 };
+  const hints = { home: t().hint1, hospitals: t().hint2, confirm: t().hint3, done: t().hint4 };
+
+  // Background panel with title, step, hint and footer
+  add({ id: 'panel', w: PANEL_W, h: PANEL_H, z: 0, bg: C.panel, radius: 0.07, border: C.line,
+    draw(ctx, W) {
+      crossIcon(ctx, m(0.1), m(0.075), m(0.13));
+      text(ctx, t().title, m(0.28), m(0.07), { size: 0.095, bold: true });
+      text(ctx, t().tagline, m(0.1), m(0.235), { size: 0.044, color: C.muted, maxW: 2.4, lh: 1.3 });
+      ctx.fillStyle = C.line; ctx.fillRect(m(0.1), m(0.39), W - m(0.2), m(0.004));
+      text(ctx, steps[s], m(0.1), m(0.43), { size: 0.05, bold: true, color: C.blue });
+      if (s === 'hospitals') {
+        ctx.beginPath(); ctx.arc(W - m(0.1) - m(0.012), m(0.462), m(0.012), 0, Math.PI * 2);
+        ctx.fillStyle = C.green; ctx.fill();
+        text(ctx, t().updated, W - m(0.14), m(0.462), { size: 0.038, color: C.muted, align: 'right', baseline: 'middle' });
+      }
+      text(ctx, hints[s], W / 2 + m(0.18), m(1.66), { size: 0.044, color: C.muted, align: 'center', baseline: 'middle', maxW: 1.8 });
+      ctx.fillStyle = C.line; ctx.fillRect(m(0.1), m(1.78), W - m(0.2), m(0.004));
+      text(ctx, t().helpline, m(0.1), m(1.885), { size: 0.042, bold: true, color: '#ff8a93', baseline: 'middle' });
+      text(ctx, t().footer, W - m(0.1), m(1.885), { size: 0.036, color: C.muted, align: 'right', baseline: 'middle' });
+    } });
+
+  // Language buttons (top right, on every screen)
+  [['en', 'English'], ['hi', 'हिन्दी']].forEach(([code, label], i) => {
+    const active = state.lang === code;
+    add({ id: 'lang-' + code, x: 0.77 + i * 0.3, y: 0.86, w: 0.27, h: 0.11, radius: 0.055,
+      bg: active ? C.red : C.card, hoverBg: active ? C.redHover : C.cardHover,
+      onClick: () => setLang(code),
+      draw: (ctx, W, H) => text(ctx, label, W / 2, H / 2, { size: 0.045, bold: true, align: 'center', baseline: 'middle' }) });
+  });
+
+  if (s === 'home') renderHome();
+  if (s === 'hospitals') renderHospitals();
+  if (s === 'confirm') renderConfirm();
+  if (s === 'done') renderDone();
+
+  if (s === 'hospitals' || s === 'confirm') {
+    add({ id: 'back', x: -1.07, y: -0.66, w: 0.32, h: 0.12, radius: 0.06, bg: C.card, hoverBg: C.cardHover,
+      onClick: () => { state.screen = s === 'confirm' ? 'hospitals' : 'home'; render(); },
+      draw: (ctx, W, H) => {
+        chevron(ctx, m(0.07), H / 2, m(0.04), -1, C.white);
+        text(ctx, t().back, W / 2 + m(0.03), H / 2, { size: 0.045, bold: true, align: 'center', baseline: 'middle' });
+      } });
+  }
+}
+
+function renderHome() {
+  AREAS.forEach((area, i) => {
+    const col = i % 3, row = Math.floor(i / 3);
+    const free = area.hospitals.filter(h => h.beds > 0).length;
+    add({ id: 'area-' + i, x: -0.82 + col * 0.82, y: 0.24 - row * 0.44, w: 0.76, h: 0.38,
+      bg: C.card, hoverBg: C.cardHover,
+      onClick: () => { state.area = area; state.screen = 'hospitals'; render(); },
+      draw: (ctx, W, H) => {
+        text(ctx, name(area), W / 2, H * 0.36, { size: 0.08, bold: true, align: 'center', baseline: 'middle' });
+        text(ctx, t().areaSummary(free, area.hospitals.length), W / 2, H * 0.72,
+          { size: 0.04, color: free ? '#86efac' : '#fca5a5', align: 'center', baseline: 'middle', maxW: 0.7, lh: 1.25 });
+      } });
+  });
+}
+
+function renderHospitals() {
+  const list = [...state.area.hospitals].sort((a, b) => (b.beds > 0) - (a.beds > 0) || a.km - b.km);
+  list.forEach((h, i) => {
+    const ok = h.beds > 0;
+    add({ id: 'hospital-' + i, y: 0.3 - i * 0.32, w: 2.4, h: 0.27,
+      bg: ok ? C.card : '#152338', hoverBg: C.cardHover, opacity: ok ? 1 : 0.8,
+      onClick: ok ? () => { state.hospital = h; state.screen = 'confirm'; render(); } : null,
+      draw: (ctx, W, H) => {
+        text(ctx, name(h), m(0.08), H * 0.33, { size: 0.062, bold: true, color: ok ? C.white : C.muted, baseline: 'middle' });
+        text(ctx, t().dist(h.km.toFixed(1), etaMinutes(h.km)), m(0.08), H * 0.7, { size: 0.044, color: C.muted, baseline: 'middle' });
+        if (ok) {
+          pill(ctx, t().free(h.beds), W - m(0.17), H / 2, '#166534', '#bbf7d0');
+          chevron(ctx, W - m(0.075), H / 2, m(0.05), 1, C.blue);
+        } else {
+          pill(ctx, t().full, W - m(0.08), H / 2, '#7f1d1d', '#fecaca');
+        }
+      } });
+  });
+}
+
+function renderConfirm() {
+  const h = state.hospital;
+  add({ id: 'confirm-card', y: 0.16, w: 2.4, h: 0.56, bg: C.card,
+    draw: (ctx) => {
+      text(ctx, t().sendTo, m(0.1), m(0.06), { size: 0.045, color: C.muted });
+      text(ctx, name(h), m(0.1), m(0.14), { size: 0.095, bold: true });
+      text(ctx, `${name(state.area)} · ${t().dist(h.km.toFixed(1), etaMinutes(h.km))}`, m(0.1), m(0.3), { size: 0.045, color: C.muted });
+      ctx.font = `700 ${Math.round(m(0.04))}px ${FONT}`;
+      const w = ctx.measureText(t().free(h.beds)).width + m(0.08);
+      pill(ctx, t().free(h.beds), m(0.1) + w, m(0.45), '#166534', '#bbf7d0');
+    } });
+  add({ id: 'confirm', y: -0.3, w: 1.5, h: 0.21, radius: 0.105, bg: C.red, hoverBg: C.redHover,
+    onClick: () => { h.beds -= 1; state.screen = 'done'; render(); },
+    draw: (ctx, W, H) => text(ctx, t().confirm, W / 2, H / 2, { size: 0.062, bold: true, align: 'center', baseline: 'middle' }) });
+}
+
+function renderDone() {
+  const h = state.hospital;
+  add({ id: 'done-card', y: 0.15, w: 2.4, h: 0.56, bg: C.card,
+    draw: (ctx, W, H) => {
+      checkIcon(ctx, m(0.24), H / 2, m(0.13));
+      text(ctx, t().done, m(0.48), m(0.07), { size: 0.09, bold: true, color: '#4ade80' });
+      const used = text(ctx, t().ready(name(h)), m(0.48), m(0.22), { size: 0.048, maxW: 1.8, lh: 1.3 });
+      text(ctx, t().eta(etaMinutes(h.km)), m(0.48), m(0.25) + used, { size: 0.05, bold: true, color: C.blue });
+    } });
+  add({ id: 'restart', y: -0.3, w: 1.0, h: 0.18, radius: 0.09, bg: C.card, hoverBg: C.cardHover,
+    onClick: () => { state.screen = 'home'; state.area = null; state.hospital = null; render(); },
+    draw: (ctx, W, H) => text(ctx, t().again, W / 2, H / 2, { size: 0.056, bold: true, align: 'center', baseline: 'middle' }) });
+}
+
+/* ---------- 7. Floor, screen fitting and start-up ---------- */
+function makeFloor() {
+  const c = document.createElement('canvas'); c.width = c.height = 1024;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(512, 512, 40, 512, 512, 512);
+  grad.addColorStop(0, '#1b3352'); grad.addColorStop(1, 'rgba(11, 22, 38, 0)');
+  g.fillStyle = grad; g.fillRect(0, 0, 1024, 1024);
+  g.strokeStyle = 'rgba(127, 209, 255, 0.12)'; g.lineWidth = 2;
+  for (let i = 0; i <= 1024; i += 64) {
+    g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 1024); g.stroke();
+    g.beginPath(); g.moveTo(0, i); g.lineTo(1024, i); g.stroke();
+  }
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const mesh = new THREE.Mesh(new THREE.CircleGeometry(12, 64),
+    new THREE.MeshBasicMaterial({ map: tex, transparent: true }));
+  document.getElementById('floor').setObject3D('mesh', mesh);
+}
+
+// Keep the whole menu visible on narrow screens (phones); fixed spot in VR
+function fit() {
+  const scene = document.querySelector('a-scene');
+  if (scene.is('vr-mode') || scene.is('ar-mode')) { ui.object3D.position.set(0, 1.45, -2.0); return; }
+  const aspect = window.innerWidth / window.innerHeight;
+  const tanHalf = Math.tan(THREE.MathUtils.degToRad(40));          // camera fov is 80°
+  const dist = Math.max((PANEL_W / 2 + 0.15) / (aspect * tanHalf), (PANEL_H / 2 + 0.12) / tanHalf);
+  ui.object3D.position.set(0, 1.6, -dist);
+}
+
+function start() {
+  document.documentElement.lang = state.lang;
+  makeFloor();
+  fit();
+  render();
+  // Redraw once the web fonts arrive so Hindi and English use the right font
+  if (document.fonts) {
+    Promise.all(['400', '700'].flatMap(wt => [
+      document.fonts.load(`${wt} 40px "Noto Sans"`, 'Aa'),
+      document.fonts.load(`${wt} 40px "Noto Sans Devanagari"`, 'अआ')
+    ])).then(render, render);
+  }
+}
+
+const sceneEl = document.querySelector('a-scene');
+if (sceneEl.hasLoaded) start(); else sceneEl.addEventListener('loaded', start);
+window.addEventListener('resize', fit);
+sceneEl.addEventListener('enter-vr', fit);
+sceneEl.addEventListener('exit-vr', fit);
+</script>
+</body>
+</html>
